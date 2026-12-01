@@ -11,6 +11,9 @@
 -- - 행을 지우지 않고 deleted_at으로 표시합니다. 그래야 바뀐 행만 가져가는 방식에서도 지운 것이 BigQuery까지 갑니다.
 --   예외: visits는 개인정보 처리방침대로 30일 뒤 실제로 지우고, BigQuery로 보내지 않습니다.
 -- - 사람 id는 계정 m_…, 게스트 g_…, 탈퇴한 사람 gone, gone-0, gone-1 (게스트는 표가 없어 외래 키를 걸지 않습니다).
+--   AI끼리 둔 가상 대국의 자리는 bot-0, bot-1입니다.
+-- - 가상 데이터(AI끼리 둔 대국)는 simulation_id가 있습니다. NULL이면 진짜입니다.
+--   가상 데이터는 운영 DB가 아니라 같은 스키마의 내 PC Postgres에 넣습니다 (docs/data-platform.md의 "가상 데이터").
 
 BEGIN;
 
@@ -84,7 +87,24 @@ CREATE TABLE game_releases (
 );
 CREATE INDEX game_releases_game ON game_releases (game_id, published_at);
 
--- ---- 온라인 대국 (사람끼리) ----
+-- ---- 가상 데이터 ----
+
+-- AI끼리 대국을 만든 한 묶음. 대국(matches, ai_matches)의 simulation_id가 가리킵니다
+CREATE TABLE simulations (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name           text NOT NULL,                   -- 예: "tictactoe hard vs easy 1만 판"
+  game_id        text NOT NULL REFERENCES games (id),
+  game_version   text,
+  config         jsonb NOT NULL DEFAULT '{}',     -- 자리마다 모델 · 난이도 · 탐색 횟수, 시드, 가상 사용자 설정 등
+  planned_games  integer,
+  started_at     timestamptz NOT NULL DEFAULT now(),
+  finished_at    timestamptz,
+  note           text,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---- 온라인 대국 (사람끼리, 그리고 가상 데이터의 AI끼리) ----
 
 -- 끝난 대국 하나. 무효가 된 대국(desync, disagree, limit, shutdown)도 남깁니다
 CREATE TABLE matches (
@@ -100,23 +120,31 @@ CREATE TABLE matches (
   winner         seat,                            -- NULL이면 무승부나 무효
   clock_left0_ms integer,                         -- 끝났을 때 남은 시간 (타이머가 있을 때)
   clock_left1_ms integer,
+  simulation_id  bigint REFERENCES simulations (id), -- 가상 데이터(AI끼리)면 그 묶음. NULL이면 진짜 대국
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),
   CHECK (ended_at >= started_at)
 );
 CREATE INDEX matches_game_ended ON matches (game_id, ended_at);
+CREATE INDEX matches_simulation ON matches (simulation_id) WHERE simulation_id IS NOT NULL;
 
--- 대국에 앉은 사람 (대국마다 두 줄). 탈퇴하면 player_id를 gone-<자리>로, 이름과 나라를 NULL로 바꿉니다
+-- 대국에 앉은 사람이나 AI (대국마다 두 줄). 탈퇴하면 player_id를 gone-<자리>로, 이름과 나라를 NULL로 바꿉니다.
+-- AI 자리(bot)는 가상 데이터에만 있고 bot_* 칸을 채웁니다
 CREATE TABLE match_players (
   match_id     text NOT NULL REFERENCES matches (id),
   seat         seat NOT NULL,
   player_id    text NOT NULL,
-  player_kind  text NOT NULL CHECK (player_kind IN ('member', 'guest', 'gone')),
+  player_kind  text NOT NULL CHECK (player_kind IN ('member', 'guest', 'gone', 'bot')),
   player_name  text,                              -- 그때의 계정 이름
   country      country_code,                      -- 대국을 시작할 때 접속한 나라
+  bot_model    text,                              -- 신경망 파일 (<해시>.onnx). 신경망 없이 롤아웃만 쓰는 AI면 NULL
+  bot_level    text CHECK (bot_level IN ('easy', 'normal', 'hard')),
+  bot_sims     integer CHECK (bot_sims > 0),      -- 행동마다 탐색 횟수
   created_at   timestamptz NOT NULL DEFAULT now(),
   updated_at   timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (match_id, seat)
+  PRIMARY KEY (match_id, seat),
+  CHECK ((player_kind = 'bot') = (bot_sims IS NOT NULL)),
+  CHECK (player_kind <> 'bot' OR (player_id ~ '^bot-[01]$' AND player_name IS NULL AND country IS NULL))
 );
 CREATE INDEX match_players_player ON match_players (player_id);
 
@@ -168,6 +196,7 @@ CREATE TABLE ai_matches (
   reason        text CHECK (reason IN ('result', 'resign', 'stuck')),
   winner        seat,
   human_result  text CHECK (human_result IN ('win', 'lose', 'draw')),
+  simulation_id bigint REFERENCES simulations (id), -- 가상 사용자가 AI와 둔 판이면 그 묶음. NULL이면 진짜
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now(),
   CHECK ((ended_at IS NULL) = (reason IS NULL))
@@ -303,7 +332,7 @@ GRANT USAGE ON SCHEMA app TO boardmadang_app, boardmadang_etl;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO boardmadang_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO boardmadang_app;
 -- Airflow는 BigQuery로 보낼 표만 읽습니다. visits(방문 해시)는 빼고, accounts는 개인정보를 뺀 뷰로 읽습니다
-GRANT SELECT ON game_releases, games, matches, match_players, match_actions, match_drops,
+GRANT SELECT ON game_releases, games, simulations, matches, match_players, match_actions, match_drops,
                 ai_matches, ai_match_actions, comments, reports, stars, admin_actions, daily_visits, ai_daily
   TO boardmadang_etl;
 

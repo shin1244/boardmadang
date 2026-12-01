@@ -51,6 +51,19 @@ Airbyte는 쓰지 않습니다. 표가 20개 안팎이고 하루에 바뀌는 �
 
 지금까지 쌓인 파일은 한 번에 옮기는 도구로 넣습니다. `dbexport`가 이미 파일을 다 읽으므로, 대상을 Postgres로 바꾼 명령을 만들면 됩니다.
 
+### 가상 데이터 (AI끼리 대국)
+
+데이터가 적은 동안 파이프라인과 대시보드를 채우려고 AI끼리 대국을 만들어 넣습니다.
+
+- **넣는 곳**: 운영 DB가 아니라 **내 PC의 Postgres**(Docker)입니다. 같은 `schema.sql`을 씁니다.
+  AI 대국은 하루 수만 판도 만들 수 있어서(10만 판 × 40수면 행동만 400만 줄), 운영 VM(e2-small, 디스크 10GB)에 넣으면 사이트가 느려집니다.
+- **표시**: 묶음마다 `simulations`에 한 줄(게임, 자리마다 모델 · 난이도 · 탐색 횟수, 판 수)을 남깁니다. 그 묶음의 대국은 `matches.simulation_id`가 가리킵니다. NULL이면 진짜 대국입니다.
+- **AI 자리**: `match_players.player_kind = 'bot'`, `player_id`는 `bot-0` · `bot-1`, `bot_model` · `bot_level` · `bot_sims`를 채웁니다. 이름과 나라는 없습니다.
+- **가상 사용자**: AI끼리 판에는 중간에 나가거나 다시 오는 사람이 없어, 리텐션과 이탈 분석에는 맞지 않습니다.
+  그런 대시보드까지 채우려면 사람이 오는 날, 그만두는 확률, 생각 시간을 무작위로 정하는 시뮬레이터를 위에 얹고, 그 판은 `ai_matches.simulation_id`로 표시합니다.
+- **파이프라인**: 같은 DAG를 내 PC Postgres에 대고 돌려 BigQuery의 `sim_raw` 데이터셋으로 보냅니다. dbt는 `raw`와 `sim_raw`를 합쳐 `is_simulated` 칸을 붙이고, Metabase는 기본으로 진짜 데이터만 봅니다.
+- **용도**: 게임 밸런스(선공 승률, 대국 길이, 첫 수 분포), 파이프라인 부하 시험, 대시보드 시연. 포트폴리오에서는 가상 데이터라고 밝혀 둡니다.
+
 ## 2. 추출 · 적재 (Airflow)
 
 DAG 하나, 하루 한 번 (나중에 한 시간마다).
@@ -93,6 +106,7 @@ models/
 - 테스트: 기본 키에 `unique` · `not_null`, 대국의 `game_id` → `dim_games`에 `relationships`, `winner`는 0 · 1, 끝난 이유는 정해진 값.
 - `dbt docs generate`로 표와 칸 설명을 문서로 만듭니다 (포트폴리오에 그대로 씁니다).
 - 개인정보: marts에는 이름과 계정 id를 두지 않습니다 (사람 단위가 필요한 표는 해시한 id).
+- 가상 데이터: 모든 fct 표에 `is_simulated`, `simulation_id`를 둡니다. 운영 통계와 같은 기준의 mart는 진짜 대국만 셉니다.
 
 ## 5. Metabase
 
@@ -119,6 +133,7 @@ models/
 - [ ] Airflow: 내 PC Docker Compose, SSH 터널, 추출 · 적재 DAG
 - [ ] dbt 프로젝트: staging, marts, 테스트, 문서
 - [ ] Metabase: 연결과 대시보드
+- [ ] 가상 데이터: 내 PC Postgres, AI끼리 대국을 만들어 넣는 명령(`trainer/`의 AI를 씀), `simulations` 기록, `sim_raw`로 보내기
 - [ ] (나중에) 사람 기보로 AI 다시 학습: dbt로 "AI가 진 국면" mart → Airflow가 학습 도구(`trainer/`)에 넘김
 
 ## 폴더
