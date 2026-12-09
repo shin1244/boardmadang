@@ -24,7 +24,7 @@
 **MVP에는 VM 하나를 추천합니다.**
 - Cloud Run은 웹소켓을 60분에 끊습니다. 끊긴 플레이어는 15초 안에 다시 붙으면 이어 두지만,
   긴 대국마다 한 번씩 끊겼다 붙는 게 보이고, 그 순간 새 인스턴스로 붙으면 방이 없어 집니다.
-- 구성: `e2-small` VM 1대 (서울) + 컨테이너로 서버 실행 + Caddy로 HTTPS 자동 발급.
+- 구성: `e2-medium` VM 1대 (서울) + 컨테이너로 서버 실행 + Caddy로 HTTPS 자동 발급.
 
 ## 지금 구성 (`deploy/`)
 
@@ -32,7 +32,7 @@ GCP 프로젝트 `boardmadang`에 이렇게 놓았습니다. gcloud의 기본 �
 
 | 무엇 | 이름 | 설명 |
 |---|---|---|
-| VM | `boardmadang` | `e2-small`, `asia-northeast3-a`, Debian 12, 디스크 10GB |
+| VM | `boardmadang` | `e2-medium`, `asia-northeast3-a`, Debian 12, 디스크 10GB |
 | 고정 IP | `boardmadang-ip` | `34.64.41.206` |
 | 방화벽 | `boardmadang-web` | 80, 443 (태그 `boardmadang-web`인 VM만) |
 | 이미지 저장소 | Artifact Registry `boardmadang` | `asia-northeast3-docker.pkg.dev/boardmadang/boardmadang/server:<커밋>` |
@@ -67,7 +67,7 @@ GCP 프로젝트 `boardmadang`에 이렇게 놓았습니다. gcloud의 기본 �
   `app`(서버)과 `caddy`(HTTPS) 컨테이너를 띄웁니다. 기보, 계정, 의견, 올린 게임은 `/var/lib/boardmadang`에 남습니다.
 - **로그**: `gcloud compute ssh boardmadang --project boardmadang --zone asia-northeast3-a` 뒤에
   `sudo docker logs app`, `sudo docker logs caddy`, `sudo journalctl -u google-startup-scripts`.
-- **비용** (대략): VM, 디스크, 고정 IP를 합해 한 달에 20달러 안팎입니다. 이미지 빌드는 Cloud Build 무료 사용량 안에 들어갑니다.
+- **비용** (대략): VM, 디스크, 고정 IP를 합해 한 달에 35달러 안팎입니다. 이미지 빌드는 Cloud Build 무료 사용량 안에 들어갑니다.
 
 ## 도메인과 HTTPS (boardmadang.com)
 
